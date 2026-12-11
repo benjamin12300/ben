@@ -1,0 +1,1 @@
+structure_sniper_bot.py

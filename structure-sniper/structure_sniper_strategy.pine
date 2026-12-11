@@ -1,0 +1,192 @@
+//@version=5
+// =====================================================================================
+//  Nexus-style Structure Strategy  (original TradingView Pine Script v5, for backtesting)
+//  Same rules as "Nexus-style Structure Signals" and the TradeLocker bot:
+//  swing structure, BOS/CHoCH confirmed by a close through the swing, break or retest entry,
+//  trend EMA filter, stop beyond structure, target tp_r x stop, 1% risk sizing,
+//  max trades per day and a daily loss limit.
+//  Decisions on CLOSED bars; orders fill at the next bar's open.
+//  Education only. Not financial advice. Backtests do not predict future results.
+// =====================================================================================
+strategy("Structure Sniper Strategy", shorttitle = "Sniper Strat", overlay = true, initial_capital = 10000, default_qty_type = strategy.fixed, pyramiding = 0, process_orders_on_close = false, max_labels_count = 500)
+
+gS = "1. Structure"
+pivotLen    = input.int(3, "Swing pivot length (bars each side)", minval = 1, group = gS)
+confirmMode = input.string("Close", "Break confirmation", options = ["Close", "Wick"], group = gS)
+entryMode   = input.string("Retest", "Entry mode", options = ["Retest", "Break"], group = gS)
+tradeBreaks = input.string("Both", "Which breaks to trade", options = ["Both", "BOS", "CHoCH"], group = gS)
+retestBars  = input.int(12, "Retest must come within (bars)", minval = 1, group = gS)
+retestTol   = input.float(0.25, "Retest tolerance (x ATR)", minval = 0.0, step = 0.05, group = gS)
+retestFail  = input.float(0.5, "Cancel retest if close back through level by (x ATR)", minval = 0.0, step = 0.05, group = gS)
+allowLong   = input.bool(true, "Allow longs", group = gS)
+allowShort  = input.bool(true, "Allow shorts", group = gS)
+
+gF = "2. Filters"
+trendFilter = input.bool(true, "Trend filter: longs above EMA, shorts below", group = gF)
+emaLen      = input.int(200, "EMA length", minval = 1, group = gF)
+pdFilter    = input.bool(false, "Premium/Discount filter", group = gF)
+pdLookback  = input.int(50, "Premium/Discount range (bars)", minval = 5, group = gF)
+trailFilter = input.bool(false, "ATR trailing line filter", group = gF)
+trailLen    = input.int(14, "ATR trailing line: ATR length", minval = 1, group = gF)
+trailMult   = input.float(2.5, "ATR trailing line: multiplier", minval = 0.1, step = 0.1, group = gF)
+volFilter   = input.bool(false, "Volume filter (needs real volume)", group = gF)
+volLen      = input.int(20, "Volume average length", minval = 1, group = gF)
+minRvol     = input.float(1.0, "Minimum relative volume", minval = 0.0, step = 0.1, group = gF)
+useSession  = input.bool(false, "Only enter inside session", group = gF)
+sessStr     = input.session("0700-1700", "Session", group = gF)
+sessTz      = input.string("UTC", "Session time zone", group = gF)
+
+gR = "3. Stop, target and risk"
+atrLen    = input.int(14, "ATR length", minval = 1, group = gR)
+slBuffer  = input.float(0.2, "Stop buffer beyond swing (x ATR)", minval = 0.0, step = 0.05, group = gR)
+minSlAtr  = input.float(0.8, "Smallest stop distance (x ATR)", minval = 0.05, step = 0.05, group = gR)
+maxSlAtr  = input.float(3.0, "Largest stop distance (x ATR)", minval = 0.1, step = 0.1, group = gR)
+tpR       = input.float(2.0, "Target (R multiple)", minval = 0.1, step = 0.1, group = gR)
+riskPct   = input.float(1.0, "Risk per trade (% of equity)", minval = 0.01, step = 0.1, group = gR)
+exitOnOpp = input.bool(false, "Close on opposite structure break", group = gR)
+
+gD = "4. Daily safety"
+maxPerDay   = input.int(3, "Max trades per day", minval = 1, group = gD)
+dailyLossPc = input.float(2.0, "Daily loss limit (% of equity at day start, 0 = off)", minval = 0.0, step = 0.1, group = gD)
+
+atr = ta.atr(atrLen)
+ema = ta.ema(close, emaLen)
+volAvg = ta.sma(volume, volLen)
+pdHi = ta.highest(high, pdLookback)
+pdLo = ta.lowest(low, pdLookback)
+pdMid = (pdHi + pdLo) / 2.0
+inSess = not useSession or not na(time(timeframe.period, sessStr, sessTz))
+
+var float trUp = na
+var float trDn = na
+var int trDir = 1
+tAtr = ta.atr(trailLen)
+upRaw = hl2 - trailMult * tAtr
+dnRaw = hl2 + trailMult * tAtr
+trUp := na(trUp) ? upRaw : (close[1] > trUp ? math.max(upRaw, trUp) : upRaw)
+trDn := na(trDn) ? dnRaw : (close[1] < trDn ? math.min(dnRaw, trDn) : dnRaw)
+trDir := trDir == -1 and close > trDn ? 1 : trDir == 1 and close < trUp ? -1 : trDir
+
+ph = ta.pivothigh(high, pivotLen, pivotLen)
+pl = ta.pivotlow(low, pivotLen, pivotLen)
+var float lastSH = na
+var float lastSL = na
+var bool shBroken = true
+var bool slBroken = true
+var int structure = 0
+if not na(ph)
+    lastSH := ph
+    shBroken := false
+if not na(pl)
+    lastSL := pl
+    slBroken := false
+
+upVal = confirmMode == "Close" ? close : high
+dnVal = confirmMode == "Close" ? close : low
+int brkDir = 0
+string brkKind = ""
+if not na(lastSH) and not shBroken and upVal > lastSH
+    shBroken := true
+    brkKind := structure == -1 ? "CHoCH" : "BOS"
+    brkDir := 1
+    structure := 1
+else if not na(lastSL) and not slBroken and dnVal < lastSL
+    slBroken := true
+    brkKind := structure == 1 ? "CHoCH" : "BOS"
+    brkDir := -1
+    structure := -1
+
+breakAllowed(string kind) =>
+    tradeBreaks == "Both" or (tradeBreaks == "BOS" and kind == "BOS") or (tradeBreaks == "CHoCH" and kind == "CHoCH")
+
+filtersOk(int d) =>
+    ok = d == 1 ? allowLong : allowShort
+    if trendFilter
+        ok := ok and (d == 1 ? close > ema : close < ema)
+    if pdFilter
+        ok := ok and (d == 1 ? close <= pdMid : close >= pdMid)
+    if trailFilter
+        ok := ok and trDir == d
+    if volFilter and volAvg > 0
+        ok := ok and volume >= minRvol * volAvg
+    ok and inSess
+
+stopDist(int d) =>
+    ref = d == 1 ? (na(lastSL) ? close - 1.5 * atr : lastSL) : (na(lastSH) ? close + 1.5 * atr : lastSH)
+    dist = d == 1 ? close - (ref - slBuffer * atr) : (ref + slBuffer * atr) - close
+    math.min(math.max(dist, minSlAtr * atr), maxSlAtr * atr)
+
+// daily counters
+var int tradesToday = 0
+var float dayStartEq = na
+newDay = ta.change(time("D")) != 0
+if newDay or na(dayStartEq)
+    tradesToday := 0
+    dayStartEq := strategy.equity
+dayLossHit = dailyLossPc > 0 and not na(dayStartEq) and (dayStartEq - strategy.equity) / dayStartEq * 100.0 >= dailyLossPc
+
+var int pendDir = 0
+var float pendLevel = na
+var int pendBar = na
+var string pendKind = ""
+var float planSL = na
+var float planTP = na
+var int planDir = 0
+
+int signal = 0
+if brkDir != 0 and breakAllowed(brkKind)
+    if entryMode == "Break"
+        signal := brkDir
+    else
+        pendDir := brkDir
+        pendLevel := brkDir == 1 ? lastSH : lastSL
+        pendBar := bar_index
+        pendKind := brkKind
+else if brkDir != 0
+    pendDir := 0
+
+if entryMode == "Retest" and pendDir != 0 and signal == 0
+    age = bar_index - pendBar
+    if age > retestBars
+        pendDir := 0
+    else if age >= 1 and not na(pendLevel)
+        failed = (close - pendLevel) * pendDir < -retestFail * atr
+        if failed
+            pendDir := 0
+        else
+            touched = pendDir == 1 ? low <= pendLevel + retestTol * atr : high >= pendLevel - retestTol * atr
+            held = pendDir == 1 ? close > pendLevel : close < pendLevel
+            if touched and held
+                signal := pendDir
+                pendDir := 0
+
+flat = strategy.position_size == 0
+if signal != 0 and barstate.isconfirmed and flat and tradesToday < maxPerDay and not dayLossHit and filtersOk(signal) and atr > 0 and bar_index > math.max(emaLen, 220)
+    dist = stopDist(signal)
+    qty = strategy.equity * riskPct / 100.0 / (dist * syminfo.pointvalue)
+    if qty > 0
+        planDir := signal
+        planSL := close - signal * dist
+        planTP := close + signal * tpR * dist
+        tradesToday += 1
+        if signal == 1
+            strategy.entry("Long", strategy.long, qty = qty)
+        else
+            strategy.entry("Short", strategy.short, qty = qty)
+
+// SL / TP: re-anchor to the actual fill price, keeping the planned distances
+if strategy.position_size != 0 and planDir != 0
+    fillPx = strategy.position_avg_price
+    d = strategy.position_size > 0 ? 1 : -1
+    // planned distances measured from the signal close
+    slDist = math.abs(planTP - planSL) / (1.0 + tpR)
+    sl = fillPx - d * slDist
+    tp = fillPx + d * tpR * slDist
+    strategy.exit(d == 1 ? "Long exit" : "Short exit", stop = sl, limit = tp)
+    if exitOnOpp and brkDir == -d
+        strategy.close_all(comment = "Opposite break")
+    if dayLossHit
+        strategy.close_all(comment = "Daily loss limit")
+
+plot(ema, "Trend EMA", color = color.new(color.yellow, 30))
+plot(trDir == 1 ? trUp : trDn, "ATR trailing line", color = trDir == 1 ? color.lime : color.orange, style = plot.style_circles)

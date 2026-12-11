@@ -1,0 +1,48 @@
+DEFAULT SETTINGS (retest, both, 1% risk, $10,000 start)
+timeframe                      period  spread  trades  win_rate  profit_factor      net  ret_pct  max_dd  longs  shorts
+ 1 minute        Dec 4 - Dec 11, 2026     0.0      17     29.41           0.85  -177.39    -1.77    5.91      7      10
+ 1 minute        Dec 4 - Dec 11, 2026     0.3      18     27.78           0.81  -224.55    -2.25    6.07      7      11
+ 5 minute        Oct 2 - Dec 11, 2026     0.0     128     33.59           1.06   472.91     4.73   13.21     52      76
+ 5 minute        Oct 2 - Dec 11, 2026     0.3     128     29.69           0.86 -1172.59   -11.73   20.39     53      75
+15 minute        Oct 2 - Dec 11, 2026     0.0      76     31.58           0.95  -245.39    -2.45   13.79     28      48
+15 minute        Oct 2 - Dec 11, 2026     0.3      75     32.00           0.96  -194.64    -1.95   13.91     28      47
+   1 hour Jul 22, 2024 - Dec 11, 2026     0.0     204     40.20           1.40  4977.40    49.77   10.62    126      78
+   1 hour Jul 22, 2024 - Dec 11, 2026     0.3     203     39.90           1.37  4385.05    43.85   10.96    126      77
+
+timeframe entry_mode trade_breaks  trades  win_rate  profit_factor  ret_pct  max_dd
+ 1 minute     retest         both      18     27.78           0.81    -2.25    6.07
+ 1 minute     retest          bos      15     13.33           0.34    -8.18    9.59
+ 1 minute     retest        choch      18     38.89           1.36     3.70    5.96
+ 1 minute      break         both      15     33.33           0.96    -0.49    5.34
+ 1 minute      break          bos      18     22.22           0.58    -5.10    5.45
+ 1 minute      break        choch      14     21.43           0.61    -3.64    6.20
+ 5 minute     retest         both     128     29.69           0.86   -11.73   20.39
+ 5 minute     retest          bos     120     35.00           1.12     8.83   14.36
+ 5 minute     retest        choch     110     31.82           0.94    -3.92   12.59
+ 5 minute      break         both     129     29.46           0.83   -14.18   15.87
+ 5 minute      break          bos     123     33.33           1.08     5.82   11.03
+ 5 minute      break        choch     121     29.75           0.82   -13.71   24.49
+15 minute     retest         both      75     32.00           0.96    -1.95   13.91
+15 minute     retest          bos      49     38.78           1.13     3.50    7.25
+15 minute     retest        choch      48     29.17           0.66    -9.81   11.60
+15 minute      break         both      73     35.62           1.08     4.13   13.71
+15 minute      break          bos      60     38.33           1.40    13.46    7.98
+15 minute      break        choch      53     28.30           0.66   -11.65   14.41
+   1 hour     retest         both     203     39.90           1.37    43.85   10.96
+   1 hour     retest          bos     144     40.97           1.44    36.17   11.78
+   1 hour     retest        choch     112     36.61           1.13     7.73   11.30
+   1 hour      break         both     207     39.13           1.23    28.64   15.15
+   1 hour      break          bos     186     40.32           1.30    36.24   14.51
+   1 hour      break        choch     134     41.04           1.38    28.21    9.10
+
+1h robustness (default settings, spread 0.30)
+first half 2024-07-22 to 2025-09-29          trades=  97  win= 39.2%  PF= 1.35  net=  1894.59 ( 18.95%)  maxDD=10.96%  L/S=65/32
+second half 2025-09-29 to 2026-12-11         trades=  99  win= 39.4%  PF= 1.35  net=  1757.35 ( 17.57%)  maxDD= 6.36%  L/S=54/45
+2024 2024-07-22 to 2024-12-31                trades=  33  win= 39.4%  PF= 1.24  net=   408.35 (  4.08%)  maxDD= 5.83%  L/S=22/11
+2025 2025-01-02 to 2025-12-31                trades=  84  win= 36.9%  PF= 1.32  net=  1364.55 ( 13.65%)  maxDD= 9.18%  L/S=58/26
+2026 2026-01-02 to 2026-12-11                trades=  79  win= 39.2%  PF= 1.24  net=   984.20 (  9.84%)  maxDD= 6.62%  L/S=40/39
+1h long only                                 trades= 131  win= 42.0%  PF= 1.59  net=  4547.20 ( 45.47%)  maxDD= 8.69%  L/S=131/0
+1h short only                                trades=  83  win= 36.1%  PF= 1.00  net=    -4.15 ( -0.04%)  maxDD=12.93%  L/S=0/83
+1h trail_exit on                             trades= 237  win= 50.6%  PF= 1.70  net=  8595.10 ( 85.95%)  maxDD= 6.43%  L/S=147/90
+1h trend filter off                          trades= 230  win= 37.8%  PF= 1.25  net=  3423.70 ( 34.24%)  maxDD=11.15%  L/S=142/88
+buy&hold gold change 53.3%

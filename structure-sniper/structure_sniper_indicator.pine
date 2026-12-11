@@ -1,0 +1,292 @@
+//@version=5
+// =====================================================================================
+//  Nexus-style Structure Signals  (original TradingView Pine Script v5)
+//  NOT the creator's "Nexus 20 ProFound Ultimate" indicator and not a copy of its code.
+//  It rebuilds the parts visible in the TikTok videos with open, readable rules:
+//  swing structure (HH/HL/LH/LL), BOS / CHoCH on a CLOSE through the swing ("Close Through"),
+//  premium / discount zones, a dotted ATR trailing line, BUY/SELL signals, a stop beyond
+//  structure and a target at tp_r x the stop distance (about 2R, as on the videos' boxes).
+//
+//  Signals are decided on CLOSED bars only (no repainting of past signals).
+//  Education only. Not financial advice. Past results do not predict future results.
+// =====================================================================================
+indicator("Structure Sniper Indicator", shorttitle = "Sniper", overlay = true, max_labels_count = 500, max_lines_count = 500, max_boxes_count = 500)
+
+// ---------------------------------------------------------------- inputs
+gS = "1. Structure"
+pivotLen    = input.int(3, "Swing pivot length (bars each side)", minval = 1, group = gS)
+confirmMode = input.string("Close", "Break confirmation", options = ["Close", "Wick"], group = gS, tooltip = "Close = 'Close Through' as shown on the videos' dashboard.")
+entryMode   = input.string("Retest", "Entry mode", options = ["Retest", "Break"], group = gS, tooltip = "Break = enter on the break bar ('Instant Break'). Retest = wait for price to return to the broken level and close back on the break side.")
+tradeBreaks = input.string("Both", "Which breaks to trade", options = ["Both", "BOS", "CHoCH"], group = gS)
+retestBars  = input.int(12, "Retest must come within (bars)", minval = 1, group = gS)
+retestTol   = input.float(0.25, "Retest tolerance (x ATR)", minval = 0.0, step = 0.05, group = gS)
+retestFail  = input.float(0.5, "Cancel retest if close back through level by (x ATR)", minval = 0.0, step = 0.05, group = gS)
+allowLong   = input.bool(true, "Allow buys", group = gS)
+allowShort  = input.bool(true, "Allow sells", group = gS)
+
+gF = "2. Filters"
+trendFilter = input.bool(true, "Trend filter: buys above EMA, sells below", group = gF)
+emaLen      = input.int(200, "EMA length", minval = 1, group = gF)
+pdFilter    = input.bool(false, "Premium/Discount filter: buys in discount, sells in premium", group = gF)
+pdLookback  = input.int(50, "Premium/Discount range (bars)", minval = 5, group = gF)
+trailFilter = input.bool(false, "ATR trailing line filter", group = gF)
+trailLen    = input.int(14, "ATR trailing line: ATR length", minval = 1, group = gF)
+trailMult   = input.float(2.5, "ATR trailing line: multiplier", minval = 0.1, step = 0.1, group = gF)
+volFilter   = input.bool(false, "Volume filter (needs real volume)", group = gF)
+volLen      = input.int(20, "Volume average length", minval = 1, group = gF)
+minRvol     = input.float(1.0, "Minimum relative volume", minval = 0.0, step = 0.1, group = gF)
+useSession  = input.bool(false, "Only signal inside session", group = gF)
+sessStr     = input.session("0700-1700", "Session", group = gF)
+sessTz      = input.string("UTC", "Session time zone", group = gF)
+
+gR = "3. Stop, target and risk"
+atrLen    = input.int(14, "ATR length", minval = 1, group = gR)
+slBuffer  = input.float(0.2, "Stop buffer beyond swing (x ATR)", minval = 0.0, step = 0.05, group = gR)
+minSlAtr  = input.float(0.8, "Smallest stop distance (x ATR)", minval = 0.05, step = 0.05, group = gR)
+maxSlAtr  = input.float(3.0, "Largest stop distance (x ATR)", minval = 0.1, step = 0.1, group = gR)
+tpR       = input.float(2.0, "Target (R multiple of stop distance)", minval = 0.1, step = 0.1, group = gR)
+acctSize  = input.float(10000, "Account size (for lot suggestion)", minval = 1, group = gR)
+riskPct   = input.float(1.0, "Risk per trade %", minval = 0.01, step = 0.1, group = gR)
+contract  = input.float(100, "Units per 1.00 lot (XAUUSD usually 100)", minval = 0.0001, group = gR)
+maxPerDay = input.int(3, "Max signals per day", minval = 1, group = gR)
+exitOnOpp = input.bool(false, "Close simulated trade on opposite structure break", group = gR)
+
+gV = "4. Display"
+showStruct = input.bool(true, "Show swing labels (HH/HL/LH/LL) and BOS/CHoCH", group = gV)
+showPD     = input.bool(true, "Show premium/discount zones", group = gV)
+showTrail  = input.bool(true, "Show dotted ATR trailing line", group = gV)
+showEMA    = input.bool(false, "Show trend EMA", group = gV)
+showTable  = input.bool(true, "Show dashboard", group = gV)
+
+// ---------------------------------------------------------------- basics
+atr = ta.atr(atrLen)
+ema = ta.ema(close, emaLen)
+volAvg = ta.sma(volume, volLen)
+pdHi = ta.highest(high, pdLookback)
+pdLo = ta.lowest(low, pdLookback)
+pdMid = (pdHi + pdLo) / 2.0
+inSess = not useSession or not na(time(timeframe.period, sessStr, sessTz))
+
+// ---------------------------------------------------------------- ATR trailing line
+var float trUp = na
+var float trDn = na
+var int trDir = 1
+tAtr = ta.atr(trailLen)
+upRaw = hl2 - trailMult * tAtr
+dnRaw = hl2 + trailMult * tAtr
+trUp := na(trUp) ? upRaw : (close[1] > trUp ? math.max(upRaw, trUp) : upRaw)
+trDn := na(trDn) ? dnRaw : (close[1] < trDn ? math.min(dnRaw, trDn) : dnRaw)
+trDir := trDir == -1 and close > trDn ? 1 : trDir == 1 and close < trUp ? -1 : trDir
+
+// ---------------------------------------------------------------- swing structure
+ph = ta.pivothigh(high, pivotLen, pivotLen)
+pl = ta.pivotlow(low, pivotLen, pivotLen)
+var float lastSH = na
+var float lastSL = na
+var float prevSH = na
+var float prevSL = na
+var bool shBroken = true
+var bool slBroken = true
+var int structure = 0
+var string labH = ""
+var string labL = ""
+
+if not na(ph)
+    prevSH := lastSH
+    lastSH := ph
+    shBroken := false
+    if not na(prevSH)
+        labH := ph > prevSH ? "HH" : "LH"
+        if showStruct
+            label.new(bar_index - pivotLen, ph, labH, style = label.style_none, textcolor = labH == "HH" ? color.teal : color.orange, size = size.small)
+if not na(pl)
+    prevSL := lastSL
+    lastSL := pl
+    slBroken := false
+    if not na(prevSL)
+        labL := pl > prevSL ? "HL" : "LL"
+        if showStruct
+            label.new(bar_index - pivotLen, pl, labL, style = label.style_none, textcolor = labL == "HL" ? color.teal : color.orange, size = size.small)
+
+upVal = confirmMode == "Close" ? close : high
+dnVal = confirmMode == "Close" ? close : low
+int brkDir = 0
+string brkKind = ""
+if not na(lastSH) and not shBroken and upVal > lastSH
+    shBroken := true
+    brkKind := structure == -1 ? "CHoCH" : "BOS"
+    brkDir := 1
+    structure := 1
+    if showStruct
+        label.new(bar_index, high, brkKind + " up", style = label.style_label_down, color = color.new(color.teal, 30), textcolor = color.white, size = size.tiny)
+else if not na(lastSL) and not slBroken and dnVal < lastSL
+    slBroken := true
+    brkKind := structure == 1 ? "CHoCH" : "BOS"
+    brkDir := -1
+    structure := -1
+    if showStruct
+        label.new(bar_index, low, brkKind + " down", style = label.style_label_up, color = color.new(color.red, 30), textcolor = color.white, size = size.tiny)
+
+breakAllowed(string kind) =>
+    tradeBreaks == "Both" or (tradeBreaks == "BOS" and kind == "BOS") or (tradeBreaks == "CHoCH" and kind == "CHoCH")
+
+// ---------------------------------------------------------------- simulated trade state
+var int tDir = 0
+var float tEntry = na
+var float tSL = na
+var float tTP = na
+var int tBar = na
+var box slBox = na
+var box tpBox = na
+var int pendDir = 0
+var float pendLevel = na
+var int pendBar = na
+var string pendKind = ""
+var int sigToday = 0
+var int wins = 0
+var int losses = 0
+
+newDay = ta.change(time("D")) != 0
+if newDay
+    sigToday := 0
+
+filtersOk(int d) =>
+    ok = d == 1 ? allowLong : allowShort
+    if trendFilter
+        ok := ok and (d == 1 ? close > ema : close < ema)
+    if pdFilter
+        ok := ok and (d == 1 ? close <= pdMid : close >= pdMid)
+    if trailFilter
+        ok := ok and trDir == d
+    if volFilter and volAvg > 0
+        ok := ok and volume >= minRvol * volAvg
+    ok and inSess
+
+stopDist(int d) =>
+    ref = d == 1 ? (na(lastSL) ? close - 1.5 * atr : lastSL) : (na(lastSH) ? close + 1.5 * atr : lastSH)
+    dist = d == 1 ? close - (ref - slBuffer * atr) : (ref + slBuffer * atr) - close
+    math.min(math.max(dist, minSlAtr * atr), maxSlAtr * atr)
+
+// ---------------------------------------------------------------- manage open simulated trade
+bool hitSL = false
+bool hitTP = false
+if tDir != 0 and bar_index > tBar
+    if tDir == 1
+        hitSL := low <= tSL
+        hitTP := high >= tTP
+    else
+        hitSL := high >= tSL
+        hitTP := low <= tTP
+    oppExit = exitOnOpp and brkDir == -tDir
+    if hitSL or hitTP or oppExit
+        // stop first if both are touched in the same bar (cautious)
+        won = hitTP and not hitSL
+        wins += won ? 1 : 0
+        losses += won ? 0 : 1
+        lvl = hitSL ? tSL : hitTP ? tTP : close
+        label.new(bar_index, lvl, hitSL ? "SL" : hitTP ? "TP" : "EXIT", style = tDir == 1 ? label.style_label_down : label.style_label_up, color = won ? color.new(color.green, 20) : color.new(color.maroon, 20), textcolor = color.white, size = size.small)
+        if not na(slBox)
+            box.set_right(slBox, bar_index)
+        if not na(tpBox)
+            box.set_right(tpBox, bar_index)
+        tDir := 0
+
+// ---------------------------------------------------------------- setups
+int signal = 0
+string why = ""
+if brkDir != 0 and breakAllowed(brkKind)
+    if entryMode == "Break"
+        signal := brkDir
+        why := brkKind + " break"
+    else
+        pendDir := brkDir
+        pendLevel := brkDir == 1 ? lastSH : lastSL
+        pendBar := bar_index
+        pendKind := brkKind
+else if brkDir != 0
+    pendDir := 0
+
+if entryMode == "Retest" and pendDir != 0 and signal == 0
+    age = bar_index - pendBar
+    if age > retestBars
+        pendDir := 0
+    else if age >= 1 and not na(pendLevel)
+        failed = (close - pendLevel) * pendDir < -retestFail * atr
+        if failed
+            pendDir := 0
+        else
+            touched = pendDir == 1 ? low <= pendLevel + retestTol * atr : high >= pendLevel - retestTol * atr
+            held = pendDir == 1 ? close > pendLevel : close < pendLevel
+            if touched and held
+                signal := pendDir
+                why := pendKind + " retest"
+                pendDir := 0
+
+bool buySig = false
+bool sellSig = false
+float sigSL = na
+float sigTP = na
+float sigLots = na
+if signal != 0 and barstate.isconfirmed and tDir == 0 and sigToday < maxPerDay and filtersOk(signal) and atr > 0
+    dist = stopDist(signal)
+    tDir := signal
+    tEntry := close
+    tSL := close - signal * dist
+    tTP := close + signal * tpR * dist
+    tBar := bar_index
+    sigToday += 1
+    sigSL := tSL
+    sigTP := tTP
+    sigLots := math.floor((acctSize * riskPct / 100.0) / (dist * contract) / 0.01) * 0.01
+    buySig := signal == 1
+    sellSig := signal == -1
+    label.new(bar_index, signal == 1 ? low : high, (signal == 1 ? "BUY" : "SELL") + "\n" + why + "\nSL " + str.tostring(tSL, format.mintick) + "\nTP " + str.tostring(tTP, format.mintick) + "\n~" + str.tostring(sigLots, "#.##") + " lots", style = signal == 1 ? label.style_label_up : label.style_label_down, color = signal == 1 ? color.new(color.green, 10) : color.new(color.red, 10), textcolor = color.white, size = size.small)
+    slBox := box.new(bar_index, signal == 1 ? tEntry : tSL, bar_index + 1, signal == 1 ? tSL : tEntry, border_color = color.new(color.red, 40), bgcolor = color.new(color.red, 82))
+    tpBox := box.new(bar_index, signal == 1 ? tTP : tEntry, bar_index + 1, signal == 1 ? tEntry : tTP, border_color = color.new(color.green, 40), bgcolor = color.new(color.green, 82))
+else if tDir != 0
+    if not na(slBox)
+        box.set_right(slBox, bar_index + 1)
+    if not na(tpBox)
+        box.set_right(tpBox, bar_index + 1)
+
+// ---------------------------------------------------------------- plots
+plot(showEMA ? ema : na, "Trend EMA", color = color.new(color.yellow, 0))
+plot(showTrail ? (trDir == 1 ? trUp : trDn) : na, "ATR trailing line", color = trDir == 1 ? color.lime : color.orange, style = plot.style_circles, linewidth = 2)
+pTop = plot(showPD ? pdHi : na, "Range high", color = color.new(color.red, 60))
+pMid = plot(showPD ? pdMid : na, "Equilibrium", color = color.new(color.gray, 40))
+pBot = plot(showPD ? pdLo : na, "Range low", color = color.new(color.green, 60))
+fill(pTop, pMid, color = color.new(color.red, 93), title = "Premium")
+fill(pMid, pBot, color = color.new(color.green, 93), title = "Discount")
+plot(tDir != 0 ? tSL : na, "Current SL", color = color.red, style = plot.style_linebr)
+plot(tDir != 0 ? tTP : na, "Current TP", color = color.green, style = plot.style_linebr)
+
+// ---------------------------------------------------------------- dashboard
+var table dash = table.new(position.top_right, 2, 8, bgcolor = color.new(color.black, 20), border_width = 1)
+if showTable and barstate.islast
+    table.cell(dash, 0, 0, "Structure", text_color = color.white)
+    table.cell(dash, 1, 0, structure == 1 ? "BULLISH" : structure == -1 ? "BEARISH" : "-", text_color = color.white, bgcolor = structure == 1 ? color.green : structure == -1 ? color.red : color.gray)
+    table.cell(dash, 0, 1, "Last swings", text_color = color.white)
+    table.cell(dash, 1, 1, labH + " / " + labL, text_color = color.white)
+    table.cell(dash, 0, 2, "Zone", text_color = color.white)
+    table.cell(dash, 1, 2, close > pdMid ? "PREMIUM" : "DISCOUNT", text_color = color.white, bgcolor = close > pdMid ? color.maroon : color.green)
+    table.cell(dash, 0, 3, "ATR trailing", text_color = color.white)
+    table.cell(dash, 1, 3, trDir == 1 ? "BULLISH" : "BEARISH", text_color = color.white)
+    table.cell(dash, 0, 4, "Trend EMA", text_color = color.white)
+    table.cell(dash, 1, 4, close > ema ? "ABOVE" : "BELOW", text_color = color.white)
+    table.cell(dash, 0, 5, "Rel. volume", text_color = color.white)
+    table.cell(dash, 1, 5, volAvg > 0 ? str.tostring(volume / volAvg, "#.##") : "-", text_color = color.white)
+    table.cell(dash, 0, 6, "Sim. trade", text_color = color.white)
+    table.cell(dash, 1, 6, tDir == 1 ? "LONG" : tDir == -1 ? "SHORT" : pendDir != 0 ? "WAITING RETEST" : "FLAT", text_color = color.white)
+    table.cell(dash, 0, 7, "Sim. TP / SL hits", text_color = color.white)
+    table.cell(dash, 1, 7, str.tostring(wins) + " / " + str.tostring(losses), text_color = color.white)
+
+// ---------------------------------------------------------------- alerts
+alertcondition(buySig, "NSS BUY", "NSS BUY {{ticker}} {{interval}} close {{close}}")
+alertcondition(sellSig, "NSS SELL", "NSS SELL {{ticker}} {{interval}} close {{close}}")
+alertcondition(hitTP and not hitSL, "NSS target hit", "NSS target hit {{ticker}} {{interval}}")
+alertcondition(hitSL, "NSS stop hit", "NSS stop hit {{ticker}} {{interval}}")
+alertcondition(buySig or sellSig, "NSS any signal", "NSS signal {{ticker}} {{interval}} close {{close}}")
+if buySig
+    alert("NSS BUY " + syminfo.ticker + " entry " + str.tostring(close, format.mintick) + " SL " + str.tostring(sigSL, format.mintick) + " TP " + str.tostring(sigTP, format.mintick) + " lots " + str.tostring(sigLots, "#.##"), alert.freq_once_per_bar_close)
+if sellSig
+    alert("NSS SELL " + syminfo.ticker + " entry " + str.tostring(close, format.mintick) + " SL " + str.tostring(sigSL, format.mintick) + " TP " + str.tostring(sigTP, format.mintick) + " lots " + str.tostring(sigLots, "#.##"), alert.freq_once_per_bar_close)

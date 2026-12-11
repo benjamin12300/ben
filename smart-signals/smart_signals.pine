@@ -1,0 +1,322 @@
+//@version=5
+indicator("Smart Signals", shorttitle="SS", overlay=true, max_labels_count=500, max_lines_count=500)
+
+// Unofficial non-repainting Buy/Sell + session liquidity overlay.
+// Not affiliated with any commercial "SmartSignals" product.
+// Signals are only created on a confirmed (closed) bar and are not moved later.
+
+// ---------------------------------------------------------------------------
+// Inputs
+// ---------------------------------------------------------------------------
+gBuy = "Buy and Sell"
+gLiq = "Liquidity Buy and Sell"
+gStyle = "Style"
+gAlert = "Alerts"
+
+showBuySell = input.bool(true, "Show Buy / Sell labels", group=gBuy)
+atrLen = input.int(10, "Sensitivity: ATR length", minval=1, group=gBuy, tooltip="Shorter length reacts faster.")
+atrMult = input.float(3.0, "Sensitivity: ATR multiplier", minval=0.5, step=0.1, group=gBuy, tooltip="Lower multiplier = more signals. Classic SuperTrend uses 3.0.")
+
+showLiq = input.bool(true, "Show Liquidity labels", group=gLiq)
+showRanges = input.bool(true, "Show Asia / London range lines", group=gLiq)
+tz = input.string("America/New_York", "Timezone", options=["America/New_York", "UTC", "Europe/London", "Asia/Tokyo", "Asia/Singapore", "Australia/Sydney", "America/Chicago", "America/Los_Angeles", "Europe/Berlin"], group=gLiq)
+asiaSess = input.session("1900-0300", "Asia session", group=gLiq, tooltip="Default 19:00-03:00 America/New_York, which is 00:00-08:00 UTC during US standard time.")
+lonSess = input.session("0300-0800", "London session", group=gLiq, tooltip="Default 03:00-08:00 America/New_York.")
+emaLen = input.int(200, "EMA length (liquidity filter)", minval=1, group=gLiq)
+liqFilter = input.string("SuperTrend", "Liquidity trend filter", options=["SuperTrend", "EMA 200", "SuperTrend or EMA 200", "SuperTrend and EMA 200"], group=gLiq)
+
+colorBars = input.bool(false, "Color candles by trend", group=gStyle)
+showStop = input.bool(false, "Show ATR trailing stop", group=gStyle)
+showEma = input.bool(false, "Show EMA", group=gStyle)
+showDash = input.bool(true, "Show dashboard", group=gStyle)
+buyBg = input.color(#00838F, "Buy label", group=gStyle)
+sellBg = input.color(#E53935, "Sell label", group=gStyle)
+liqBg = input.color(#EF6C00, "Liquidity label", group=gStyle)
+asiaCol = input.color(#42A5F5, "Asia range", group=gStyle)
+lonCol = input.color(#AB47BC, "London range", group=gStyle)
+
+alertBuyOn = input.bool(true, "Alert: Buy", group=gAlert)
+alertSellOn = input.bool(true, "Alert: Sell", group=gAlert)
+alertLiqBuyOn = input.bool(true, "Alert: Liquidity Buy", group=gAlert)
+alertLiqSellOn = input.bool(true, "Alert: Liquidity Sell", group=gAlert)
+
+// ---------------------------------------------------------------------------
+// Timeframe label for alert text (15m, 1h, 4h, 1D)
+// ---------------------------------------------------------------------------
+string tfLabel = timeframe.period
+if timeframe.isseconds
+    tfLabel := str.tostring(timeframe.multiplier) + "s"
+else if timeframe.isminutes
+    int tfMins = timeframe.multiplier
+    if tfMins >= 60 and tfMins % 60 == 0
+        tfLabel := str.tostring(int(tfMins / 60)) + "h"
+    else
+        tfLabel := str.tostring(tfMins) + "m"
+else if timeframe.isdaily
+    tfLabel := str.tostring(timeframe.multiplier) + "D"
+else if timeframe.isweekly
+    tfLabel := str.tostring(timeframe.multiplier) + "W"
+else if timeframe.ismonthly
+    tfLabel := str.tostring(timeframe.multiplier) + "M"
+
+// ---------------------------------------------------------------------------
+// ATR trailing stop (SuperTrend-style). Computed every bar at global scope.
+// Trend flip is only *signaled* when the bar is confirmed, so labels stay put.
+// stTrend: 1 = bullish, -1 = bearish. Flips naturally alternate.
+// ---------------------------------------------------------------------------
+atr = ta.atr(atrLen)
+emaVal = ta.ema(close, emaLen)
+src = hl2
+float bandLo = src - atrMult * atr
+float bandHi = src + atrMult * atr
+float prevLo = nz(bandLo[1], bandLo)
+float prevHi = nz(bandHi[1], bandHi)
+bandLo := close[1] > prevLo ? math.max(bandLo, prevLo) : bandLo
+bandHi := close[1] < prevHi ? math.min(bandHi, prevHi) : bandHi
+
+int stTrend = 1
+stTrend := na(stTrend[1]) ? 1 : stTrend[1]
+if stTrend == -1 and close > prevHi
+    stTrend := 1
+else if stTrend == 1 and close < prevLo
+    stTrend := -1
+
+bool rawBuy = stTrend == 1 and stTrend[1] == -1
+bool rawSell = stTrend == -1 and stTrend[1] == 1
+bool buySig = barstate.isconfirmed and rawBuy
+bool sellSig = barstate.isconfirmed and rawSell
+
+if showBuySell and buySig
+    label.new(bar_index, low, "BUY", color=buyBg, style=label.style_label_up, textcolor=color.white, size=size.small)
+if showBuySell and sellSig
+    label.new(bar_index, high, "SELL", color=sellBg, style=label.style_label_down, textcolor=color.white, size=size.small)
+
+// ---------------------------------------------------------------------------
+// Asia / London session highs and lows
+// ---------------------------------------------------------------------------
+asiaTime = time(timeframe.period, asiaSess, tz)
+lonTime = time(timeframe.period, lonSess, tz)
+bool inAsia = timeframe.isintraday and not na(asiaTime)
+bool inLon = timeframe.isintraday and not na(lonTime)
+
+var float asiaHi = na
+var float asiaLo = na
+var int asiaStartBar = na
+var bool asiaReady = false
+var bool asiaHiUsed = false
+var bool asiaLoUsed = false
+var line asiaHiLn = na
+var line asiaLoLn = na
+var label asiaHiLb = na
+var label asiaLoLb = na
+
+var float lonHi = na
+var float lonLo = na
+var int lonStartBar = na
+var bool lonReady = false
+var bool lonHiUsed = false
+var bool lonLoUsed = false
+var line lonHiLn = na
+var line lonLoLn = na
+var label lonHiLb = na
+var label lonLoLb = na
+
+if inAsia
+    if na(asiaStartBar) or not nz(inAsia[1], false)
+        asiaStartBar := bar_index
+        asiaHi := high
+        asiaLo := low
+        asiaReady := false
+        asiaHiUsed := false
+        asiaLoUsed := false
+        if not na(asiaHiLn)
+            line.delete(asiaHiLn)
+            asiaHiLn := na
+        if not na(asiaLoLn)
+            line.delete(asiaLoLn)
+            asiaLoLn := na
+        if not na(asiaHiLb)
+            label.delete(asiaHiLb)
+            asiaHiLb := na
+        if not na(asiaLoLb)
+            label.delete(asiaLoLb)
+            asiaLoLb := na
+    else
+        asiaHi := math.max(asiaHi, high)
+        asiaLo := math.min(asiaLo, low)
+else if nz(inAsia[1], false) and not na(asiaHi)
+    asiaReady := true
+    if showRanges
+        asiaHiLn := line.new(asiaStartBar, asiaHi, bar_index, asiaHi, color=asiaCol, style=line.style_dashed, width=1)
+        asiaLoLn := line.new(asiaStartBar, asiaLo, bar_index, asiaLo, color=asiaCol, style=line.style_dashed, width=1)
+        asiaHiLb := label.new(bar_index, asiaHi, "Asia High", color=color.new(color.black, 70), style=label.style_label_left, textcolor=asiaCol, size=size.small)
+        asiaLoLb := label.new(bar_index, asiaLo, "Asia Low", color=color.new(color.black, 70), style=label.style_label_left, textcolor=asiaCol, size=size.small)
+
+if inLon
+    if na(lonStartBar) or not nz(inLon[1], false)
+        lonStartBar := bar_index
+        lonHi := high
+        lonLo := low
+        lonReady := false
+        lonHiUsed := false
+        lonLoUsed := false
+        if not na(lonHiLn)
+            line.delete(lonHiLn)
+            lonHiLn := na
+        if not na(lonLoLn)
+            line.delete(lonLoLn)
+            lonLoLn := na
+        if not na(lonHiLb)
+            label.delete(lonHiLb)
+            lonHiLb := na
+        if not na(lonLoLb)
+            label.delete(lonLoLb)
+            lonLoLb := na
+    else
+        lonHi := math.max(lonHi, high)
+        lonLo := math.min(lonLo, low)
+else if nz(inLon[1], false) and not na(lonHi)
+    lonReady := true
+    if showRanges
+        lonHiLn := line.new(lonStartBar, lonHi, bar_index, lonHi, color=lonCol, style=line.style_dashed, width=1)
+        lonLoLn := line.new(lonStartBar, lonLo, bar_index, lonLo, color=lonCol, style=line.style_dashed, width=1)
+        lonHiLb := label.new(bar_index, lonHi, "London High", color=color.new(color.black, 70), style=label.style_label_left, textcolor=lonCol, size=size.small)
+        lonLoLb := label.new(bar_index, lonLo, "London Low", color=color.new(color.black, 70), style=label.style_label_left, textcolor=lonCol, size=size.small)
+
+if not na(asiaHiLn)
+    line.set_x2(asiaHiLn, bar_index)
+    line.set_y1(asiaHiLn, asiaHi)
+    line.set_y2(asiaHiLn, asiaHi)
+if not na(asiaLoLn)
+    line.set_x2(asiaLoLn, bar_index)
+    line.set_y1(asiaLoLn, asiaLo)
+    line.set_y2(asiaLoLn, asiaLo)
+if not na(asiaHiLb)
+    label.set_x(asiaHiLb, bar_index)
+    label.set_y(asiaHiLb, asiaHi)
+if not na(asiaLoLb)
+    label.set_x(asiaLoLb, bar_index)
+    label.set_y(asiaLoLb, asiaLo)
+if not na(lonHiLn)
+    line.set_x2(lonHiLn, bar_index)
+    line.set_y1(lonHiLn, lonHi)
+    line.set_y2(lonHiLn, lonHi)
+if not na(lonLoLn)
+    line.set_x2(lonLoLn, bar_index)
+    line.set_y1(lonLoLn, lonLo)
+    line.set_y2(lonLoLn, lonLo)
+if not na(lonHiLb)
+    label.set_x(lonHiLb, bar_index)
+    label.set_y(lonHiLb, lonHi)
+if not na(lonLoLb)
+    label.set_x(lonLoLb, bar_index)
+    label.set_y(lonLoLb, lonLo)
+
+// ---------------------------------------------------------------------------
+// Liquidity Buy / Sell — wick through a completed session level, close back,
+// only with the trend, only on a confirmed bar, once per level.
+// ---------------------------------------------------------------------------
+bool bullST = stTrend == 1
+bool bearST = stTrend == -1
+bool bullEma = close > emaVal
+bool bearEma = close < emaVal
+bool trendUp = bullST
+bool trendDown = bearST
+if liqFilter == "EMA 200"
+    trendUp := bullEma
+    trendDown := bearEma
+else if liqFilter == "SuperTrend or EMA 200"
+    trendUp := bullST or bullEma
+    trendDown := bearST or bearEma
+else if liqFilter == "SuperTrend and EMA 200"
+    trendUp := bullST and bullEma
+    trendDown := bearST and bearEma
+
+bool sweepAsiaLo = asiaReady and not asiaLoUsed and not na(asiaLo) and low < asiaLo and close > asiaLo
+bool sweepLonLo = lonReady and not lonLoUsed and not na(lonLo) and low < lonLo and close > lonLo
+bool sweepAsiaHi = asiaReady and not asiaHiUsed and not na(asiaHi) and high > asiaHi and close < asiaHi
+bool sweepLonHi = lonReady and not lonHiUsed and not na(lonHi) and high > lonHi and close < lonHi
+
+bool rawLiqBuy = (sweepAsiaLo or sweepLonLo) and trendUp
+bool rawLiqSell = (sweepAsiaHi or sweepLonHi) and trendDown
+bool liqBuy = barstate.isconfirmed and rawLiqBuy
+bool liqSell = barstate.isconfirmed and rawLiqSell
+
+if barstate.isconfirmed
+    if sweepAsiaLo
+        asiaLoUsed := true
+    if sweepLonLo
+        lonLoUsed := true
+    if sweepAsiaHi
+        asiaHiUsed := true
+    if sweepLonHi
+        lonHiUsed := true
+
+float liqBuyY = low - nz(atr, 0) * 0.4
+float liqSellY = high + nz(atr, 0) * 0.4
+if showLiq and liqBuy
+    label.new(bar_index, liqBuyY, "L-BUY", color=liqBg, style=label.style_label_up, textcolor=color.white, size=size.small)
+if showLiq and liqSell
+    label.new(bar_index, liqSellY, "L-SELL", color=liqBg, style=label.style_label_down, textcolor=color.white, size=size.small)
+
+// ---------------------------------------------------------------------------
+// Optional plots (global scope)
+// ---------------------------------------------------------------------------
+float stopLine = stTrend == 1 ? bandLo : bandHi
+plot(showStop ? stopLine : na, "Trailing stop", color=stTrend == 1 ? color.new(#26A69A, 0) : color.new(#EF5350, 0), style=plot.style_linebr, linewidth=1)
+plot(showEma ? emaVal : na, "EMA", color=color.new(color.gray, 0))
+barcolor(colorBars ? (stTrend == 1 ? color.new(#26A69A, 0) : color.new(#EF5350, 0)) : na)
+
+// ---------------------------------------------------------------------------
+// Dashboard: current trend + last signal (no performance stats)
+// ---------------------------------------------------------------------------
+var string lastSig = "—"
+if buySig and liqBuy
+    lastSig := "BUY + L-BUY"
+else if sellSig and liqSell
+    lastSig := "SELL + L-SELL"
+else if buySig
+    lastSig := "BUY"
+else if sellSig
+    lastSig := "SELL"
+else if liqBuy
+    lastSig := "L-BUY"
+else if liqSell
+    lastSig := "L-SELL"
+
+int shownTrend = barstate.isconfirmed or na(stTrend[1]) ? stTrend : stTrend[1]
+var table dash = table.new(position.top_right, 2, 2, bgcolor=color.new(#1E1E1E, 15), border_width=1, border_color=color.new(color.gray, 40), frame_color=color.new(color.gray, 40), frame_width=1)
+if barstate.islast
+    if showDash
+        string trendTxt = shownTrend == 1 ? "BULLISH" : "BEARISH"
+        color trendCol = shownTrend == 1 ? color.new(#26A69A, 0) : color.new(#EF5350, 0)
+        table.cell(dash, 0, 0, "Trend", text_color=color.white, text_halign=text.align_left, text_size=size.small, bgcolor=color.new(#1E1E1E, 15))
+        table.cell(dash, 1, 0, trendTxt, text_color=trendCol, text_halign=text.align_right, text_size=size.small, bgcolor=color.new(#1E1E1E, 15))
+        table.cell(dash, 0, 1, "Last", text_color=color.white, text_halign=text.align_left, text_size=size.small, bgcolor=color.new(#1E1E1E, 15))
+        table.cell(dash, 1, 1, lastSig, text_color=color.white, text_halign=text.align_right, text_size=size.small, bgcolor=color.new(#1E1E1E, 15))
+    else
+        table.cell(dash, 0, 0, "", bgcolor=color.new(color.white, 100))
+        table.cell(dash, 1, 0, "", bgcolor=color.new(color.white, 100))
+        table.cell(dash, 0, 1, "", bgcolor=color.new(color.white, 100))
+        table.cell(dash, 1, 1, "", bgcolor=color.new(color.white, 100))
+
+// ---------------------------------------------------------------------------
+// Alerts
+// Create ONE chart alert with condition "Any alert() function call"
+// so all enabled types can notify the TradingView phone app at bar close.
+// alertcondition() entries remain available as separate alert types.
+// ---------------------------------------------------------------------------
+alertcondition(buySig, "Buy", "Smart Signals — Buy · {{ticker}} @ {{close}}")
+alertcondition(sellSig, "Sell", "Smart Signals — Sell · {{ticker}} @ {{close}}")
+alertcondition(liqBuy, "Liquidity Buy", "Smart Signals — Liquidity Buy · {{ticker}} @ {{close}}")
+alertcondition(liqSell, "Liquidity Sell", "Smart Signals — Liquidity Sell · {{ticker}} @ {{close}}")
+
+string px = str.tostring(close, format.mintick)
+if buySig and alertBuyOn
+    alert("Smart Signals — Buy · " + syminfo.ticker + " " + tfLabel + " @ " + px, alert.freq_once_per_bar_close)
+if sellSig and alertSellOn
+    alert("Smart Signals — Sell · " + syminfo.ticker + " " + tfLabel + " @ " + px, alert.freq_once_per_bar_close)
+if liqBuy and alertLiqBuyOn
+    alert("Smart Signals — Liquidity Buy · " + syminfo.ticker + " " + tfLabel + " @ " + px, alert.freq_once_per_bar_close)
+if liqSell and alertLiqSellOn
+    alert("Smart Signals — Liquidity Sell · " + syminfo.ticker + " " + tfLabel + " @ " + px, alert.freq_once_per_bar_close)

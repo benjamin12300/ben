@@ -1,0 +1,167 @@
+//@version=5
+indicator("Prime Wave Oscillator [Fur Flying]", shorttitle="Prime Wave", overlay=false, precision=2, max_labels_count=200, max_lines_count=100)
+
+// Prime Wave Oscillator [Fur Flying]
+// Original oscillator by Fur Flying Studios.
+// Not affiliated with, and not a recreation of, any third-party commercial indicator.
+// Buy/sell markers print on confirmed (closed) bars only. Divergence pivots are confirmed
+// after the right-hand pivot bars have printed, so those labels and lines lag by that many bars.
+// Not financial advice. Signals can lag and are not guaranteed.
+
+// ---------------------------------------------------------------------------
+// Inputs
+// ---------------------------------------------------------------------------
+gOsc = "Oscillator"
+gLevels = "Levels"
+gSig = "Signals"
+gDiv = "Divergence"
+gVis = "Visuals"
+
+src = input.source(hlc3, "Source", group=gOsc, tooltip="Price source used by the RSI, stochastic, and channel components.")
+rsiLen = input.int(14, "RSI length", minval=1, group=gOsc, tooltip="Length of the RSI component.")
+stochLen = input.int(14, "Stochastic length", minval=1, group=gOsc, tooltip="Lookback for the stochastic of the smoothed source.")
+stochSmooth = input.int(3, "Stochastic smoothing", minval=1, group=gOsc, tooltip="SMA smoothing applied to the raw stochastic.")
+priceSmooth = input.int(5, "Price smoothing", minval=1, group=gOsc, tooltip="EMA length applied to the source before the stochastic is calculated.")
+wtChannel = input.int(10, "Channel length", minval=1, group=gOsc, tooltip="EMA length of the channel-index component.")
+wtAverage = input.int(21, "Channel average", minval=1, group=gOsc, tooltip="EMA length that smooths the channel index.")
+wRsi = input.float(1.0, "RSI weight", minval=0.0, step=0.1, group=gOsc, tooltip="Relative weight of RSI in the blended wave.")
+wStoch = input.float(1.0, "Stochastic weight", minval=0.0, step=0.1, group=gOsc, tooltip="Relative weight of the stochastic in the blended wave.")
+wChan = input.float(1.0, "Channel weight", minval=0.0, step=0.1, group=gOsc, tooltip="Relative weight of the channel index in the blended wave.")
+waveSmooth = input.int(3, "Wave smoothing", minval=2, group=gOsc, tooltip="Final smoothing length of the blended wave.")
+smoothMethod = input.string("EMA", "Wave smooth method", options=["EMA", "HMA", "SMA"], group=gOsc, tooltip="Method used to smooth the blended wave. HMA is more responsive and can overshoot slightly.")
+sigLen = input.int(5, "Signal length", minval=1, group=gOsc, tooltip="EMA length of the signal line.")
+
+obLevel = input.int(80, "Overbought", minval=1, maxval=99, group=gLevels, tooltip="Upper band. Sell markers only fire when a bearish cross happens at or above this level.")
+osLevel = input.int(20, "Oversold", minval=1, maxval=99, group=gLevels, tooltip="Lower band. Buy markers only fire when a bullish cross happens at or below this level.")
+midLevel = input.int(50, "Midline", minval=0, maxval=100, group=gLevels, tooltip="Center reference line.")
+
+showSignals = input.bool(true, "Show buy / sell circles", group=gSig, tooltip="Circles print when the wave crosses the signal line inside the oversold (buy) or overbought (sell) zone, on a closed bar.")
+
+showDiv = input.bool(true, "Show regular divergences", group=gDiv, tooltip="Detects regular bullish and bearish divergence between price and the wave using confirmed pivots.")
+pivotLeft = input.int(5, "Pivot left bars", minval=1, group=gDiv, tooltip="Bars to the left required to confirm a pivot.")
+pivotRight = input.int(5, "Pivot right bars", minval=1, group=gDiv, tooltip="Bars to the right required to confirm a pivot. Divergence labels lag by this many bars and do not repaint after confirmation.")
+showDivLabels = input.bool(true, "Divergence labels", group=gDiv)
+showDivLines = input.bool(true, "Divergence lines", group=gDiv)
+
+colorMode = input.string("Slope", "Color mode", options=["Slope", "Vs Signal"], group=gVis, tooltip="Slope: green when the wave is rising, red when it is falling. Vs Signal: green when the wave is above the signal line, red when it is below.")
+bullColor = input.color(#00C853, "Bullish color", group=gVis)
+bearColor = input.color(#FF1744, "Bearish color", group=gVis)
+sigColor = input.color(#B0BEC5, "Signal color", group=gVis)
+showBg = input.bool(true, "Highlight extreme zones", group=gVis, tooltip="Soft background when the wave is in the overbought or oversold zone.")
+showSignalLine = input.bool(true, "Show signal line", group=gVis)
+
+// ---------------------------------------------------------------------------
+// Components (scaled near 0-100)
+// ---------------------------------------------------------------------------
+float rsiVal = ta.rsi(src, rsiLen)
+
+float smoothPrice = ta.ema(src, priceSmooth)
+float highestP = ta.highest(smoothPrice, stochLen)
+float lowestP = ta.lowest(smoothPrice, stochLen)
+float stochRange = highestP - lowestP
+float stochRaw = stochRange != 0.0 ? 100.0 * (smoothPrice - lowestP) / stochRange : 50.0
+float stochVal = ta.sma(stochRaw, stochSmooth)
+
+float esa = ta.ema(src, wtChannel)
+float de = ta.ema(math.abs(src - esa), wtChannel)
+float ci = de != 0.0 ? (src - esa) / (0.015 * de) : 0.0
+float tci = ta.ema(ci, wtAverage)
+float chanVal = 50.0 + tci * 0.5
+
+float wSum = wRsi + wStoch + wChan
+float blend = wSum != 0.0 ? (rsiVal * wRsi + stochVal * wStoch + chanVal * wChan) / wSum : 50.0
+
+float wave = switch smoothMethod
+    "HMA" => ta.hma(blend, waveSmooth)
+    "SMA" => ta.sma(blend, waveSmooth)
+    => ta.ema(blend, waveSmooth)
+
+float signal = ta.ema(wave, sigLen)
+
+// ---------------------------------------------------------------------------
+// Colors
+// ---------------------------------------------------------------------------
+bool isBull = colorMode == "Slope" ? wave >= wave[1] : wave >= signal
+color waveColor = isBull ? bullColor : bearColor
+color fillCol = isBull ? color.new(bullColor, 65) : color.new(bearColor, 65)
+
+// ---------------------------------------------------------------------------
+// Signals (zone crosses; markers wait for a closed bar)
+// ---------------------------------------------------------------------------
+bool crossUp = ta.crossover(wave, signal)
+bool crossDown = ta.crossunder(wave, signal)
+bool buyCond = crossUp and wave <= osLevel
+bool sellCond = crossDown and wave >= obLevel
+bool buySignal = buyCond and barstate.isconfirmed
+bool sellSignal = sellCond and barstate.isconfirmed
+
+bool enteredOB = ta.crossover(wave, obLevel)
+bool enteredOS = ta.crossunder(wave, osLevel)
+
+// ---------------------------------------------------------------------------
+// Regular divergence (confirmed after pivotRight bars)
+// ---------------------------------------------------------------------------
+float ph = ta.pivothigh(wave, pivotLeft, pivotRight)
+float pl = ta.pivotlow(wave, pivotLeft, pivotRight)
+
+var float lastPhOsc = na
+var float lastPhPrice = na
+var int lastPhBar = na
+var float lastPlOsc = na
+var float lastPlPrice = na
+var int lastPlBar = na
+
+bool bearDiv = false
+bool bullDiv = false
+
+if not na(ph)
+    float phPrice = high[pivotRight]
+    int phBar = bar_index - pivotRight
+    if showDiv and not na(lastPhOsc) and phPrice > lastPhPrice and ph < lastPhOsc
+        bearDiv := true
+        if showDivLines
+            line.new(lastPhBar, lastPhOsc, phBar, ph, color=bearColor, style=line.style_dotted, width=1)
+        if showDivLabels
+            label.new(phBar, ph, "Bear Div", color=bearColor, style=label.style_label_down, textcolor=#FFFFFF, size=size.small)
+    lastPhOsc := ph
+    lastPhPrice := phPrice
+    lastPhBar := phBar
+
+if not na(pl)
+    float plPrice = low[pivotRight]
+    int plBar = bar_index - pivotRight
+    if showDiv and not na(lastPlOsc) and plPrice < lastPlPrice and pl > lastPlOsc
+        bullDiv := true
+        if showDivLines
+            line.new(lastPlBar, lastPlOsc, plBar, pl, color=bullColor, style=line.style_dotted, width=1)
+        if showDivLabels
+            label.new(plBar, pl, "Bull Div", color=bullColor, style=label.style_label_up, textcolor=#FFFFFF, size=size.small)
+    lastPlOsc := pl
+    lastPlPrice := plPrice
+    lastPlBar := plBar
+
+// ---------------------------------------------------------------------------
+// Plots
+// ---------------------------------------------------------------------------
+pWave = plot(wave, "Wave", color=waveColor, linewidth=2)
+pSignal = plot(signal, "Signal", color=showSignalLine ? sigColor : color.new(sigColor, 100), linewidth=1)
+fill(pWave, pSignal, color=fillCol, title="Wave fill")
+
+hline(obLevel, "Overbought", color=bearColor, linestyle=hline.style_dotted, linewidth=1)
+hline(osLevel, "Oversold", color=bullColor, linestyle=hline.style_dotted, linewidth=1)
+hline(midLevel, "Midline", color=color.new(#90A4AE, 40), linestyle=hline.style_dotted, linewidth=1)
+
+bgcolor(showBg and wave >= obLevel ? color.new(bearColor, 90) : showBg and wave <= osLevel ? color.new(bullColor, 90) : na, title="Extreme zone")
+
+plotshape(showSignals and buySignal ? wave : na, title="Buy", style=shape.circle, location=location.absolute, color=bullColor, size=size.small)
+plotshape(showSignals and sellSignal ? wave : na, title="Sell", style=shape.circle, location=location.absolute, color=bearColor, size=size.small)
+
+// ---------------------------------------------------------------------------
+// Alerts (titles and messages must be constant strings)
+// ---------------------------------------------------------------------------
+alertcondition(buyCond, title="Prime Wave Buy", message="Prime Wave Oscillator: buy - wave crossed above the signal line in the oversold zone")
+alertcondition(sellCond, title="Prime Wave Sell", message="Prime Wave Oscillator: sell - wave crossed below the signal line in the overbought zone")
+alertcondition(enteredOB, title="Prime Wave Overbought", message="Prime Wave Oscillator: wave entered the overbought zone")
+alertcondition(enteredOS, title="Prime Wave Oversold", message="Prime Wave Oscillator: wave entered the oversold zone")
+alertcondition(bullDiv, title="Prime Wave Bullish Divergence", message="Prime Wave Oscillator: regular bullish divergence confirmed")
+alertcondition(bearDiv, title="Prime Wave Bearish Divergence", message="Prime Wave Oscillator: regular bearish divergence confirmed")

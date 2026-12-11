@@ -1,0 +1,29 @@
+# secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+
+# runtime files
+logs/*
+!logs/.gitkeep
+logs_live/
+state/*
+!state/.gitkeep
+status*.json
+*.pid
+STOP
+STOP_LIVE
+*.log
+
+# python
+__pycache__/
+*.pyc
+venv/
+.venv/
+.pytest_cache/
+
+# os
+.DS_Store

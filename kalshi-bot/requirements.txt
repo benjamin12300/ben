@@ -1,0 +1,5 @@
+requests>=2.31
+PyYAML>=6.0
+python-dotenv>=1.0
+cryptography>=42.0   # RSA-PSS / Ed25519 request signing
+pytest>=8.0          # only needed to run tests

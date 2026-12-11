@@ -1,0 +1,21 @@
+{
+  "mode": "demo",
+  "enabled": true,
+  "base_url": "https://demo.tradelocker.com",
+  "server": "genfx",
+  "account_id_prefix": "YOUR_DEMO_ACCOUNT_ID",
+  "forbidden_account_prefixes": [
+    "YOUR_OTHER_ACCOUNT_ID_PREFIX"
+  ],
+  "symbol_candidates": [
+    "XAUUSD"
+  ],
+  "resolution": "15m",
+  "tf_minutes": 15,
+  "history_days": 20,
+  "max_lot_cap": 0.1,
+  "strategy_id": "adaptive_ai_gold",
+  "state_file": "state/state_demo.json",
+  "status_file": "status.json",
+  "account_match": "exact"
+}

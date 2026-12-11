@@ -1,0 +1,22 @@
+from bt_run import *
+import sys
+for comm in (0.0,15.0):
+    print("== comm",comm)
+    run("DEFAULT",comm=comm)
+    run("adapt off",comm=comm,adapt_enabled=False)
+    run("range MR on",comm=comm,range_mode="MeanReversion")
+    run("style Pullback",comm=comm,entry_style="Pullback")
+    run("style Both",comm=comm,entry_style="Both")
+    run("long only",comm=comm,allow_short=False)
+    run("short only",comm=comm,allow_long=False)
+    run("session London+NY",comm=comm,session_mode="London+NY")
+    run("session NewYork",comm=comm,session_mode="NewYork")
+    run("risk 0.5",comm=comm,risk_pct=0.5)
+    run("no BE/no trail",comm=comm,be_enabled=False,trail_enabled=False)
+    run("bracket mode",comm=comm,use_bracket=True)
+    run("max 1 trade/day",comm=comm,max_trades_per_day=1)
+    run("daily cap 1%",comm=comm,daily_loss_pct=1.0)
+    run("thr 3",comm=comm,base_threshold=3)
+    run("thr 5",comm=comm,base_threshold=5)
+    run("breakout 12",comm=comm,breakout_len=12)
+    run("breakout 30",comm=comm,breakout_len=30)

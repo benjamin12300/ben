@@ -1,0 +1,48 @@
+# TradeLocker XAU/USD breakout bot - parameters.
+# Credentials are NOT here; they are read from environment variables (.env).
+
+symbol: XAUUSD          # exact TradeLocker instrument name at YOUR broker (some use e.g. "XAUUSD.", "GOLD")
+timeframe: 1H           # TradeLocker resolutions: 1m 5m 15m 30m 1H 4H 1D  (backtest: 15m 30m 1H 4H 1D)
+
+strategy:
+  lookback: 20          # Donchian channel length N (previous N closed bars, signal bar excluded)
+  atr_period: 14
+  stop_mode: atr        # atr = entry -/+ atr_multiple*ATR ; channel = opposite side of the Donchian channel
+  atr_multiple: 1.5
+  r_multiple: 2.0       # take-profit = r_multiple x stop distance
+  min_stop_atr: 0.5     # channel mode only: skip trade if stop distance < this many ATRs ...
+  max_stop_atr: 3.0     # ... or > this many ATRs
+  session_filter:
+    enabled: false
+    start_hour_utc: 7   # only ENTER between start (inclusive) and end (exclusive), UTC
+    end_hour_utc: 20
+
+risk:
+  risk_pct: 1.0               # % of account balance risked per trade (to the stop-loss)
+  max_daily_loss_pct: 3.0     # stop opening new trades for the UTC day once equity is down this % vs day start
+  max_open_positions: 1       # hard-capped at 1 in code; you can only lower it (0 = never trade)
+  max_lots: 1.0               # absolute cap on position size, a sanity brake independent of the % rule
+  # Override the contract details if the API values look wrong for your broker (null = use API):
+  contract_size_override: null  # units of gold per 1.00 lot (typically 100)
+  lot_step_override: null
+  min_lot_override: null
+
+bot:
+  dry_run: true               # true = log signals only, never place orders. Use --no-dry-run to place demo orders.
+  poll_seconds: 30
+  max_spread: 1.00            # skip entry if ask-bid is wider than this (price units, USD per oz)
+  max_chase_atr: 0.5          # late entry ok if price is still beyond the breakout and within this many ATRs of the signal close
+  wake_jump_seconds: 60       # if the wall clock jumps this much past a poll sleep (machine pause), re-check immediately
+  strategy_id: dc-breakout    # tag (<=31 chars) attached to orders so you can identify them in the platform
+  log_file: logs/bot.log
+  state_file: state/state.json
+
+backtest:
+  source: yfinance            # yfinance (GC=F proxy) | csv | tradelocker
+  yf_ticker: GC=F
+  yf_period: 730d             # Yahoo allows ~730 days of 1H data, ~60 days of 15m
+  initial_balance: 10000
+  spread: 0.30                # round-trip spread cost in USD/oz (modelled as +/- spread/2 on entry and exit)
+  contract_size: 100          # oz per lot
+  lot_step: 0.01
+  min_lot: 0.01

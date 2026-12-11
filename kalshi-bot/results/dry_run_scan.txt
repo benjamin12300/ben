@@ -1,0 +1,4 @@
+scanned=3297 candidates=10 would-buy=3 halted=False
+  BUY 20 NO KXBTCD-26NOV2702-T61999.99 @ $0.9700 cost $19.40 fee~$0.05 win +$0.55 lose -$19.45 closes in 28m | Bitcoin price on Nov 27, 2026? NOT $62,000 or above
+  BUY 20 NO KXETHD-26NOV2702-T1744.99 @ $0.9700 cost $19.40 fee~$0.05 win +$0.55 lose -$19.45 closes in 28m | Ethereum price at Nov 27, 2026 at 2am EST? NOT $1,745 or above
+  BUY 20 YES KXHYPED-26NOV2702-T65.4999 @ $0.9700 cost $19.40 fee~$0.05 win +$0.55 lose -$19.45 closes in 28m | HYPE price on Nov 27, 2026? $65.5 or above

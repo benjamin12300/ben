@@ -1,0 +1,22 @@
+{
+  "_comment": "LIVE ACCOUNT - WATCH-ONLY (dry run) per Benjamin's choice on Dec 11, 2026. start_live_watch.sh always passes --dry-run, so no real orders are sent. Real live trading needs a new explicit OK from Benjamin.",
+  "mode": "live",
+  "enabled": true,
+  "base_url": "https://live.tradelocker.com",
+  "server": "genfx",
+  "account_id_prefix": "YOUR_LIVE_ACCOUNT_ID",
+  "forbidden_account_prefixes": [
+    "YOUR_OTHER_ACCOUNT_ID_PREFIX"
+  ],
+  "symbol_candidates": [
+    "XAUUSD"
+  ],
+  "resolution": "15m",
+  "tf_minutes": 15,
+  "history_days": 20,
+  "max_lot_cap": 0.1,
+  "strategy_id": "adaptive_ai_gold_live",
+  "state_file": "state/state_live.json",
+  "status_file": "status_live.json",
+  "account_match": "exact"
+}

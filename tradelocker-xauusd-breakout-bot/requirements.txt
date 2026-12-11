@@ -1,0 +1,7 @@
+requests>=2.31
+pandas>=2.1
+numpy>=1.26
+PyYAML>=6.0
+python-dotenv>=1.0
+yfinance>=0.2.40   # only needed for backtest.py --source yfinance
+pytest>=8.0        # only needed to run tests
